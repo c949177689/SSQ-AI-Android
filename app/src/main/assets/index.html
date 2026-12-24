@@ -1,0 +1,108 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>双色球AI选号助手</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#202633;font:15px Arial,"Microsoft YaHei",sans-serif}.top{background:linear-gradient(135deg,#b5122a,#e33b4b);color:white;padding:22px 18px}.top h1{font-size:22px;margin:0 0 7px}.top p{margin:0;font-size:12px;opacity:.9}.wrap{padding:12px;max-width:700px;margin:auto}.card{background:white;border-radius:13px;padding:15px;margin:11px 0;box-shadow:0 2px 9px #1720330c}.card h2{font-size:17px;margin:0 0 12px}.muted{color:#7b8494;font-size:12px;line-height:1.7}.btn{border:0;border-radius:9px;background:#c51f36;color:white;padding:12px 16px;font-size:15px;font-weight:bold;margin:5px 5px 5px 0}.btn.alt{background:#34445c}.balls{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.ball{width:31px;height:31px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:white;font-weight:bold;background:#d52a40;font-size:13px}.blue{background:#2876cf}.redtxt{color:#c51f36}.ticket{border-top:1px solid #edf0f4;padding:10px 0}.status{font-size:12px;color:#596579;line-height:1.7}.pill{display:inline-block;background:#fff0f2;color:#b5122a;padding:3px 8px;border-radius:20px;font-size:11px}.hit{color:#16834b;font-weight:bold}.wait{color:#9a6a00}.notice{background:#fff7e8;padding:10px;border-radius:8px;color:#795b24;font-size:12px;line-height:1.7}
+</style></head><body><div class="top"><h1>双色球 AI 选号助手</h1><p>历史开奖分析 · 统计筛选 · 自动对奖 · 本地记录</p></div><div class="wrap">
+<div class="card"><h2>① 开奖数据</h2><div id="status" class="status">正在读取本地记录…</div><button class="btn" onclick="sync()">同步最近100期</button><button class="btn alt" onclick="generate()">重新分析选号</button></div>
+<div class="card"><h2>② AI分析设置</h2>
+<label class="muted">分析窗口　<select id="windowN" onchange="renderStats();generate(false)"><option value="30">近30期</option><option value="60">近60期</option><option value="100" selected>近100期</option></select></label>
+<label class="muted" style="margin-left:12px">选号策略　<select id="strategy" onchange="generate(false)"><option value="balanced">均衡综合</option><option value="hot">偏热号</option><option value="cold">偏冷号</option><option value="mixed">冷热混合</option></select></label>
+<div id="stats" class="muted">同步开奖数据后显示多维分析。</div></div>
+<div class="card" id="deep"><h2>③ 多维走势诊断</h2><div class="muted">统计和值、奇偶、三区分布、连号、跨度、重号及蓝球走势。</div></div>
+<div class="card" id="picks"><h2>④ AI组合筛选</h2><p class="muted">生成6个红球和1个蓝球的候选组合。</p></div>
+<div class="card" id="history"><h2>⑤ 预测记录与自动对奖</h2><p class="muted">生成后保存预测；同步到目标期号开奖数据后自动核对。</p></div>
+<div class="card"><h2>⑥ 使用说明</h2><div class="notice">双色球每注为红球33选6、蓝球16选1。历史冷热和遗漏只用于统计展示，不能可靠预测随机开奖，也不会提高单注理论中奖概率。请理性娱乐。</div></div>
+</div>
+<script>
+let rows=[];
+const $=id=>document.getElementById(id);
+function status(s){$('status').textContent=s}
+function nums(a){return a.map(x=>String(x).padStart(2,'0')).join(' ')}
+function balls(a,blue=false){return '<div class="balls">'+a.map(n=>'<span class="ball '+(blue?'blue':'')+'">'+String(n).padStart(2,'0')+'</span>').join('')+'</div>'}
+function cache(){try{return JSON.parse(localStorage.getItem('ssqDraws')||'[]')}catch(e){return []}}
+function sync(){status('正在从中国福利彩票数据接口同步…');if(window.Android)Android.syncDraws();else status('请在安卓APP内使用同步功能。')}
+function onSyncError(m){status('同步失败：'+m+'。尝试使用本地缓存。');rows=cache();if(rows.length){renderStats();autoCheck();generate(false)}}
+function onDraws(json){try{let a=JSON.parse(json);if(!Array.isArray(a)||!a.length)throw Error('无数据');rows=a;localStorage.setItem('ssqDraws',JSON.stringify(rows));status('同步成功：'+rows.length+'期，最新一期 '+rows[0].period+'（'+rows[0].date+'）');renderStats();autoCheck();generate(false)}catch(e){onSyncError(e.message)}}
+
+function sampleRows(){let n=+$('windowN')?.value||100;return rows.slice(0,Math.min(n,rows.length))}
+function counts(key,max){let c=Array(max+1).fill(0),last=Array(max+1).fill('-'),s=sampleRows();s.forEach((r,i)=>r[key].forEach(n=>{c[n]++;if(last[n]==='-')last[n]=i}));return {c,last,s}}
+function average(a){return a.length?a.reduce((x,y)=>x+y,0)/a.length:0}
+function distribution(){
+ let s=sampleRows();if(!s.length)return null;
+ let sums=[],odd=[],zones=[],spans=[],consec=[],repeats=[],blue=[];
+ s.forEach((r,i)=>{
+  let a=[...r.red].sort((x,y)=>x-y),sum=a.reduce((x,y)=>x+y,0);
+  sums.push(sum);odd.push(a.filter(n=>n%2).length);
+  zones.push([a.filter(n=>n<=11).length,a.filter(n=>n>=12&&n<=22).length,a.filter(n=>n>=23).length]);
+  spans.push(a[5]-a[0]);consec.push(a.filter((n,j)=>j&&n-a[j-1]===1).length);
+  if(i<s.length-1)repeats.push(a.filter(n=>s[i+1].red.includes(n)).length);
+  blue.push(r.blue[0]);
+ });
+ let mean=average(sums),sd=Math.sqrt(average(sums.map(x=>(x-mean)**2)));
+ return {s,sums,odd,zones,spans,consec,repeats,blue,mean,sd};
+}
+function renderStats(){
+ if(!rows.length)return;
+ let r=counts('red',33),b=counts('blue',16),d=distribution();
+ let top=(x,max,desc=true)=>Array.from({length:max},(_,i)=>i+1).sort((a,b)=>desc?x.c[b]-x.c[a]:x.c[a]-x.c[b]).slice(0,8);
+ let gaps=Array.from({length:33},(_,i)=>({n:i+1,g:r.last[i+1]==='-'?r.s.length:r.last[i+1]})).sort((a,b)=>b.g-a.g).slice(0,6);
+ $('stats').innerHTML='<b>样本：</b>近'+r.s.length+'期　<b>红球高频：</b>'+nums(top(r,33))+'<br><b>红球低频：</b>'+nums(top(r,33,false))+'<br><b>当前遗漏较长：</b>'+gaps.map(x=>String(x.n).padStart(2,'0')+'('+x.g+')').join('、')+'<br><b>蓝球高频：</b>'+nums(top(b,16))+'<br><span class="muted">频次/遗漏是描述统计，不代表下一期更容易开出。</span>';
+ if(d){
+  let z=[0,0,0];d.zones.forEach(v=>v.forEach((x,i)=>z[i]+=x));
+  $('deep').innerHTML='<h2>③ 多维走势诊断</h2><b>红球和值：</b>均值 '+d.mean.toFixed(1)+'，标准差 '+d.sd.toFixed(1)+'，近期范围 '+Math.min(...d.sums)+'–'+Math.max(...d.sums)+'<br><b>奇数个数：</b>'+[0,1,2,3,4,5,6].map(k=>k+':'+d.odd.filter(x=>x===k).length).join('　')+'<br><b>三区累计分布：</b>1–11区 '+z[0]+'、12–22区 '+z[1]+'、23–33区 '+z[2]+'<br><b>连号情况：</b>平均每期 '+average(d.consec).toFixed(2)+' 组相邻连号<br><b>红球跨度：</b>平均 '+average(d.spans).toFixed(1)+'<br><b>与前一期重号：</b>平均 '+average(d.repeats).toFixed(2)+' 个<br><b>蓝球：</b>高频 '+nums(top(b,16))+'<p class="muted">这些指标用于观察历史样本结构，不能推断未来开奖。</p>';
+ }
+}
+function nextIssue(p){let m=String(p||'').match(/(\d{2})(\d{3})$/);if(!m)return '';let y=+m[1],n=+m[2];if(n>=150)return String((y+1)%100).padStart(2,'0')+'001';return m[1]+String(n+1).padStart(3,'0')}
+function history(){try{return JSON.parse(localStorage.getItem('ssqPredictions')||'[]')}catch(e){return []}}
+function savePrediction(target,picks){let h=history();h.unshift({created:new Date().toLocaleString(),target,picks,checked:false});localStorage.setItem('ssqPredictions',JSON.stringify(h.slice(0,250)))}
+function autoCheck(){if(!rows.length)return;let h=history(),changed=false;h.forEach(p=>{if(p.checked||!p.target)return;let d=rows.find(x=>String(x.period)===String(p.target));if(!d)return;let rr=p.picks.map(t=>({red:t.red.filter(n=>d.red.includes(n)).length,blue:t.blue===d.blue[0]?1:0}));p.actual=d;p.results=rr;p.checked=true;changed=true});if(changed)localStorage.setItem('ssqPredictions',JSON.stringify(h));renderHistory()}
+function renderHistory(){let h=history();let out='<h2>④ 预测记录与自动对奖</h2><p class="muted">保存 '+h.length+' 次预测；已核对 '+h.filter(x=>x.checked).length+' 次。命中数不等于中奖率。</p>';h.slice(0,18).forEach(p=>{out+='<div class="ticket"><b>目标期号：'+(p.target||'期号无法识别，未自动对奖')+'</b><div class="muted">'+p.created+'</div>';p.picks.forEach((t,i)=>{out+='<div class="muted">方案 '+(i+1)+'：红 '+nums(t.red)+' + 蓝 '+String(t.blue).padStart(2,'0');if(p.checked)out+=' <span class="hit">命中红'+p.results[i].red+'、蓝'+p.results[i].blue+'</span>';out+='</div>'});if(p.checked)out+='<div class="muted">实际：红 '+nums(p.actual.red)+' + 蓝 '+nums(p.actual.blue)+'</div>';else out+='<div class="wait">等待开奖数据同步</div>';out+='</div>'});if(!h.length)out+='<p class="muted">尚无预测记录，点击“重新分析选号”生成。</p>';out+='<p class="muted">记录仅保存在本机，卸载或清除应用数据可能丢失。</p>';$('history').innerHTML=out}
+
+function scoreSet(key,max,strategy){
+ let c=counts(key,max),a=[],nobs=c.s.length||1;
+ for(let n=1;n<=max;n++){
+  let f=c.c[n]/nobs,g=c.last[n]==='-'?nobs:c.last[n];
+  let short=c.s.slice(0,Math.min(20,c.s.length)).filter(x=>x[key].includes(n)).length/Math.max(1,Math.min(20,c.s.length));
+  let long=f, gap=Math.min(g,25)/25;
+  let score;
+  if(strategy==='hot')score=.65*short+.35*long;
+  else if(strategy==='cold')score=.7*gap+.3*(1-long);
+  else if(strategy==='mixed')score=.4*short+.3*gap+.3*long;
+  else score=.4*long+.25*short+.2*gap+.15*(1-Math.abs(long-.18));
+  a.push({n,score,f,g,short});
+ }
+ return a.sort((x,y)=>y.score-x.score);
+}
+function ticketQuality(a){
+ let odd=a.filter(n=>n%2).length,sum=a.reduce((x,y)=>x+y,0),zones=[a.filter(n=>n<=11).length,a.filter(n=>n>=12&&n<=22).length,a.filter(n=>n>=23).length],span=a[5]-a[0];
+ let adjacent=a.filter((n,i)=>i&&n-a[i-1]===1).length;
+ let penalty=Math.abs(odd-3)*2+Math.abs(sum-99)/18+zones.reduce((x,y)=>x+Math.max(0,y-3)*2,0)+Math.max(0,adjacent-2)*2+Math.max(0,20-span)*.2;
+ return {odd,sum,zones,span,adjacent,penalty};
+}
+function chooseTicket(ranking,exclude=[]){
+ let pool=ranking.slice(0,22).map(x=>x.n),best=null,bestScore=-1e9;
+ for(let t=0;t<700;t++){
+  let shuffled=[...pool].sort(()=>Math.random()-.5),a=shuffled.slice(0,6).sort((x,y)=>x-y);
+  if(new Set(a).size!==6)continue;
+  let q=ticketQuality(a),overlap=a.reduce((s,n)=>s+exclude.filter(x=>x.includes(n)).length,0);
+  let score=a.reduce((s,n)=>s+(ranking.find(x=>x.n===n)?.score||0),0)-q.penalty*.035-overlap*.09;
+  if(score>bestScore){bestScore=score;best=a}
+ }
+ if(!best)best=ranking.slice(0,6).map(x=>x.n).sort((a,b)=>a-b);
+ return best;
+}
+function generate(save=true){
+ if(!rows.length)rows=cache();if(!rows.length){status('请先同步开奖数据');return}
+ let strategy=$('strategy')?.value||'balanced',rs=scoreSet('red',33,strategy),bs=scoreSet('blue',16,strategy),picks=[];
+ for(let i=0;i<3;i++){
+  let red=chooseTicket(rs,picks.map(x=>x.red));
+  let blue=bs.slice(i*3,i*3+5).sort((a,b)=>b.score-a.score)[0]?.n||bs[0].n;
+  picks.push({red,blue});
+ }
+ picks.push({red:chooseTicket(rs,picks.map(x=>x.red)),blue:bs[0].n});
+ let labels=['候选一','候选二','候选三','综合首选'];
+ let desc=['多维均衡组合','适度分散组合','差异化组合','综合评分优选'];
+ $('picks').innerHTML='<h2>④ AI组合筛选</h2>'+picks.map((p,i)=>{let q=ticketQuality(p.red);return '<div class="ticket"><b>'+labels[i]+' · '+desc[i]+'</b>'+balls(p.red)+balls([p.blue],true)+'<div class="muted">和值 '+q.sum+'｜奇数 '+q.odd+' 个｜三区 '+q.zones.join('/')+'｜跨度 '+q.span+'｜连号 '+q.adjacent+' 组</div></div>'}).join('')+'<p class="muted">采用近期开出频率、长期频率、遗漏和组合结构评分，并对多组号码做差异化筛选。属于统计启发式算法，不是能预测随机开奖的真实AI。</p>';
+ if(save){savePrediction(nextIssue(rows[0].period),picks);renderHistory()}
+}
+window.addEventListener('load',()=>{rows=cache();if(rows.length){status('本地缓存 '+rows.length+' 期；最新 '+rows[0].period);renderStats();autoCheck();generate(false)}else sync()});
+</script></body></html>
